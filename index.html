@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>課題ToDo</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="claude:search" content="課題と締め切り日を入力して管理するシンプルなToDoアプリ。完了と未完了を色分けし、カレンダーで日付ごとの課題を確認できる。宿題管理、締め切り管理向け。">
+<style>
+:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f5f7fa;--card:#fff;--ink:#17202e;--sub:#667085;--line:#e1e5ec;--todo:#d9650b;--late:#d92d20;--done:#12875a;--btn:#2453d6;--on:#fff}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#10151e;--card:#1a212d;--ink:#eef1f6;--sub:#9aa4b5;--line:#2c3544;--todo:#ff9f43;--late:#ff6b61;--done:#3ecf8e;--btn:#7b9cff;--on:#10151e}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#10151e;--card:#1a212d;--ink:#eef1f6;--sub:#9aa4b5;--line:#2c3544;--todo:#ff9f43;--late:#ff6b61;--done:#3ecf8e;--btn:#7b9cff;--on:#10151e}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,"Hiragino Sans",sans-serif}
+main{max-width:440px;margin:auto;padding:16px}
+h1{font-size:22px;margin:4px 0 12px}
+form{display:flex;flex-wrap:wrap;gap:8px}
+input,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:44px}
+#name{width:100%}#date{flex:1;min-width:0}
+.add{background:var(--btn);color:var(--on);border:0;padding:0 24px}
+.nav{display:flex;justify-content:space-between;align-items:center;margin:20px 0 8px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+.cal span{color:var(--sub);font-size:12px}
+.cal button{padding:2px;background:none;border:2px solid transparent;font-size:14px}
+.cal .today{text-decoration:underline;font-weight:700}
+.cal .sel{border-color:var(--btn)}
+.cal i{display:block;width:6px;height:6px;margin:auto;border-radius:3px}
+.todo{--c:var(--todo)}.late{--c:var(--late)}.done{--c:var(--done)}
+i.todo,i.late,i.done{background:var(--c)}
+ul{list-style:none;padding:0}
+li{display:flex;align-items:center;gap:10px;background:var(--card);border-left:6px solid var(--c);border-radius:10px;padding:8px;margin-bottom:8px}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}
+li small{display:block;color:var(--c)}
+li .chk{width:76px;flex:none;padding:4px;font-size:14px;font-weight:700;border:2px solid var(--c);border-radius:22px;color:var(--c)}
+li.done .chk{background:var(--done);color:var(--card)}
+li.done div{text-decoration:line-through;opacity:.7}
+li .del{border:0;color:var(--sub)}
+#all{width:100%}
+#status{color:var(--sub);font-size:13px;margin:0 0 8px}
+#ask{position:fixed;left:12px;right:12px;bottom:0;max-width:416px;margin:0 auto calc(12px + env(safe-area-inset-bottom,0px));background:var(--card);border:2px solid var(--done);border-radius:14px;padding:12px;display:flex;flex-wrap:wrap;gap:8px;z-index:5}
+#ask[hidden]{display:none}
+#ask p{width:100%;margin:0;overflow-wrap:anywhere}
+#ask button{flex:1}
+.bit{position:fixed;left:50%;top:45%;width:10px;height:10px;pointer-events:none;z-index:6;animation:pop .9s ease-out forwards}
+@keyframes pop{to{transform:translate(var(--x),var(--y)) rotate(400deg);opacity:0}}
+@media(prefers-reduced-motion:reduce){.bit{display:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>課題ToDo</h1>
+<p id="status" role="status">読み込み中…</p>
+<form id="form">
+<input id="name" placeholder="課題を入力" required aria-label="課題">
+<input id="date" type="date" required aria-label="締め切り日">
+<button class="add" id="add" disabled>追加</button>
+</form>
+<div class="nav"><button id="prev" aria-label="前の月">‹</button><b id="month"></b><button id="next" aria-label="次の月">›</button></div>
+<div class="cal" id="cal"></div>
+<ul id="list"></ul>
+<button id="all" hidden>すべての日を表示</button>
+<div id="ask" hidden><p id="asktext" role="status"></p><button id="yes" class="add">来週分を追加</button><button id="no">追加しない</button></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+let tasks=[],sel=null,view=new Date();view.setDate(1);
+let col=null,ready=false,local=[];
+try{local=JSON.parse(localStorage.getItem('kadai'))||[]}catch(e){}
+local.forEach((t,i)=>t.id=t.id||'t'+Date.now()+'-'+i);
+const say=m=>$('status').textContent=m;
+const fail=()=>say('保存できませんでした。通信を確認して、もう一度お試しください。');
+const saveLocal=()=>{try{localStorage.setItem('kadai',JSON.stringify(tasks));return true}catch(e){return false}};
+function write(t,remove){
+  if(!col){if(!saveLocal())fail();return}
+  const d=col.doc(t.id);
+  (remove?d.delete():d.set({name:t.name,date:t.date,done:t.done})).catch(fail);
+}
+function start(){ready=true;$('add').disabled=false;render()}
+async function init(){
+  const timer=setTimeout(()=>{if(!ready)say('読み込めません。ページを開き直してください。')},10000);
+  try{
+    const db=window.claude&&await claude.use('db'),user=db&&await claude.use('user');
+    const id=user&&await user.id();
+    if(!id){clearTimeout(timer);tasks=local;say('この端末に保存しています。');start();return}
+    col=db.collection('data/users/'+id);
+    let moved=false;
+    col.onSnapshot(q=>{
+      clearTimeout(timer);
+      tasks=q.docs.map(d=>({...d.data(),id:d.id}));
+      say('同じアカウントの端末と同期します。');
+      start();
+      if(!moved&&!q.metadata.fromCache){
+        moved=true;
+        Promise.all(local.filter(t=>!tasks.some(a=>a.id===t.id)).map(t=>col.doc(t.id).set({name:t.name,date:t.date,done:t.done})))
+          .then(()=>{try{localStorage.removeItem('kadai')}catch(e){}}).catch(fail);
+      }
+    },fail);
+  }catch(e){clearTimeout(timer);say('読み込めません。ページを開き直してください。')}
+}
+const state=t=>t.done?'done':t.date<iso(new Date())?'late':'todo';
+const label={done:'完了',late:'期限切れ',todo:'未完了'};
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
+function render(){
+  const y=view.getFullYear(),m=view.getMonth();
+  $('month').textContent=`${y}年${m+1}月`;
+  const cal=$('cal');cal.replaceChildren(...[...'日月火水木金土'].map(w=>el('span',w)));
+  for(let i=0;i<view.getDay();i++)cal.append(el('span',''));
+  for(let d=1;d<=new Date(y,m+1,0).getDate();d++){
+    const k=iso(new Date(y,m,d)),b=el('button',d);
+    if(k===iso(new Date()))b.classList.add('today');
+    if(k===sel)b.classList.add('sel');
+    const s=tasks.filter(t=>t.date===k).map(state);
+    b.append(el('i','',s.includes('late')?'late':s.includes('todo')?'todo':s.length?'done':''));
+    b.onclick=()=>{sel=sel===k?null:k;if(sel)$('date').value=k;render()};
+    cal.append(b);
+  }
+  const shown=tasks.filter(t=>!sel||t.date===sel).sort((a,b)=>a.done-b.done||a.date.localeCompare(b.date));
+  $('list').replaceChildren(...shown.map(t=>{
+    const s=state(t),li=el('li','',s),c=el('button',t.done?'✓ 完了':'完了する','chk'),info=el('div',t.name),x=el('button','削除','del');
+    c.setAttribute('aria-label',t.done?'未完了に戻す':'完了にする');
+    c.onclick=()=>{t.done=!t.done;write(t);render();if(t.done)celebrate(t);else $('ask').hidden=true};
+    info.append(el('small',`${t.date.replaceAll('-','/')}まで　${label[s]}`));
+    x.onclick=()=>{if(x.textContent==='削除'){x.textContent='本当に削除';return}tasks=tasks.filter(a=>a!==t);write(t,true);render()};
+    li.append(c,info,x);return li;
+  }));
+  if(!shown.length)$('list').append(el('p',sel?'この日の課題はありません。':'課題を入力して「追加」を押してください。'));
+  $('all').hidden=!sel;
+}
+function celebrate(t){
+  for(let i=0;i<30;i++){
+    const b=el('i','','bit'),a=Math.random()*6.28,r=80+Math.random()*140;
+    b.style.background=['#ff9f43','#3ecf8e','#7b9cff','#ff6b9a'][i%4];
+    b.style.setProperty('--x',Math.cos(a)*r+'px');b.style.setProperty('--y',Math.sin(a)*r+'px');
+    document.body.append(b);setTimeout(()=>b.remove(),1000);
+  }
+  const d=new Date(t.date+'T00:00');d.setDate(d.getDate()+7);
+  const date=iso(d),exists=tasks.some(a=>a.name===t.name&&a.date===date);
+  $('asktext').textContent=`お疲れさま！「${t.name}」`+(exists?'の来週分は追加済みです。':`を来週（${d.getMonth()+1}/${d.getDate()}）にも追加しますか？`);
+  $('yes').hidden=exists;$('no').textContent=exists?'閉じる':'追加しない';$('ask').hidden=false;
+  $('yes').onclick=()=>{const n={id:'t'+Date.now(),name:t.name,date,done:false};tasks.push(n);write(n);$('ask').hidden=true;render()};
+}
+$('no').onclick=()=>{$('ask').hidden=true};
+$('form').onsubmit=e=>{e.preventDefault();const name=$('name').value.trim();if(!name||!ready)return;
+  const date=$('date').value;const t={id:'t'+Date.now(),name,date,done:false};tasks.push(t);write(t);
+  view=new Date(date+'T00:00');view.setDate(1);sel=null;$('name').value='';render()};
+$('prev').onclick=()=>{view.setMonth(view.getMonth()-1);render()};
+$('next').onclick=()=>{view.setMonth(view.getMonth()+1);render()};
+$('all').onclick=()=>{sel=null;render()};
+$('date').value=iso(new Date());
+render();
+init();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
